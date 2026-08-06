@@ -12,6 +12,9 @@
 | Search | `http://<公网主机>:8001/v1/search` |
 | Health | `http://<公网主机>:8001/health` |
 
+本机已验证可用：`http://127.0.0.1:8001`。局域网示例：`http://192.168.x.x:8001`。  
+若评测平台需要公网 HTTPS，请把该端口反代/隧道到公网（Cloudflare Tunnel、FRP、云主机等），并保证进程持续运行。
+
 ## 协议映射
 
 ### Add `POST /v1/add`
