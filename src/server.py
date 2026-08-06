@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
@@ -30,9 +30,35 @@ def get_memory() -> MemorySystem:
 
 app = FastAPI(
     title="Hybrid Memory Search",
-    description="Session-level memory: upsert + BM25/dense hybrid search",
+    description="Platform Add/Search + local upsert / dataset ingest",
     version="1.0.0",
 )
+
+
+# ---------- platform eval schemas ----------
+
+
+class AddMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+    timestamp: int | float | None = None
+
+
+class PlatformAddRequest(BaseModel):
+    request_id: str
+    messages: list[AddMessage] = Field(..., min_length=1)
+    user_id: str
+    session_id: str
+
+
+class PlatformSearchRequest(BaseModel):
+    query: str
+    user_id: str
+    top_k: int = Field(..., ge=1, le=1000)
+    options: list[str] | None = None
+
+
+# ---------- local / debug schemas ----------
 
 
 class UpsertRequest(BaseModel):
@@ -42,13 +68,6 @@ class UpsertRequest(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     embed: bool = True
     skip_if_exists: bool = True
-
-
-class SearchRequest(BaseModel):
-    bucket_id: str
-    query: str
-    top_k: int = Field(default=5, ge=1, le=100)
-    alpha: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class AddDatasetRequest(BaseModel):
@@ -71,6 +90,34 @@ def list_buckets(mem: MemorySystem = Depends(get_memory)) -> dict[str, Any]:
     return {"buckets": buckets}
 
 
+@app.post("/v1/add", dependencies=[Depends(_check_token)])
+def platform_add(req: PlatformAddRequest, mem: MemorySystem = Depends(get_memory)) -> dict[str, Any]:
+    """Eval-platform Add: store full chunk under user_id, sync-embed, then 200."""
+    try:
+        return mem.add_platform_chunk(
+            request_id=req.request_id,
+            messages=[m.model_dump() for m in req.messages],
+            user_id=req.user_id,
+            session_id=req.session_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/v1/search", dependencies=[Depends(_check_token)])
+def platform_search(
+    req: PlatformSearchRequest, mem: MemorySystem = Depends(get_memory)
+) -> dict[str, Any]:
+    """Eval-platform Search: isolate by user_id, return ranked data[]."""
+    data = mem.platform_search(
+        user_id=req.user_id,
+        query=req.query,
+        top_k=req.top_k,
+        options=req.options,
+    )
+    return {"data": data}
+
+
 @app.post("/v1/upsert", dependencies=[Depends(_check_token)])
 def upsert(req: UpsertRequest, mem: MemorySystem = Depends(get_memory)) -> dict[str, Any]:
     result = mem.upsert(
@@ -82,17 +129,6 @@ def upsert(req: UpsertRequest, mem: MemorySystem = Depends(get_memory)) -> dict[
         skip_if_exists=req.skip_if_exists,
     )
     return result.__dict__
-
-
-@app.post("/v1/search", dependencies=[Depends(_check_token)])
-def search(req: SearchRequest, mem: MemorySystem = Depends(get_memory)) -> dict[str, Any]:
-    hits = mem.search(
-        bucket_id=req.bucket_id,
-        query=req.query,
-        top_k=req.top_k,
-        alpha=req.alpha,
-    )
-    return {"bucket_id": req.bucket_id, "query": req.query, "hits": mem.to_dict_hits(hits)}
 
 
 @app.post("/v1/add/dataset", dependencies=[Depends(_check_token)])
@@ -118,7 +154,7 @@ async def add_upload(
     skip_if_exists: bool = True,
     mem: MemorySystem = Depends(get_memory),
 ) -> dict[str, Any]:
-    """Upload a JSON/JSONL conversation file and ingest sessions."""
+    """Upload a JSON/JSONL conversation file and ingest sessions (local helper)."""
     suffix = Path(file.filename or "data.json").suffix or ".json"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         content = await file.read()

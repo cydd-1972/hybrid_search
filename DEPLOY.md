@@ -64,16 +64,9 @@ cp .env.example .env
   .env.example
   .env
   DEPLOY.md
-  data/                          ← 测试数据集放这里（主机路径）
-    locomo_refined.json          ← 示例：LoCoMo
-    longmemeval_refined.json     ← 示例：LongMemEval
+  data/                          ← 本地导入辅助用（主机路径）
   store/                         ← 写入后的记忆（自动生成，勿手改）
 ```
-
-两种导入方式对应位置：
-
-1. **上传导入** `/v1/add/upload`：数据集可在本机任意路径；curl 的 `-F file=@...` 填该本机路径即可，不必先放进 `data/`。
-2. **挂载导入** `/v1/add/dataset`：必须先把文件放到部署目录的 **`data/`** 下，接口里写容器路径，例如 `/app/data/locomo_refined.json`。
 
 ## 环境要求
 
@@ -83,8 +76,8 @@ cp .env.example .env
 
 ## 启动步骤
 
-1. 将交付文件放到同一目录；按上文配置好 `.env`；按需创建 `data/` 并放入测试 JSON  
-2. 启动 Docker  
+1. 将交付文件放到同一目录；按上文配置好 `.env`
+2. 启动 Docker
 3. 执行：
 
 ```bash
@@ -102,6 +95,13 @@ curl http://127.0.0.1:8000/health
 - API：`http://127.0.0.1:8000` 或 `http://<主机IP>:8000`
 - 交互文档：`http://127.0.0.1:8000/docs`
 
+**评测平台注册链接（默认端口 8000）：**
+
+| 接口 | URL |
+|------|-----|
+| Add | `http://<主机>:<PORT>/v1/add` |
+| Search | `http://<主机>:<PORT>/v1/search` |
+
 修改端口：编辑 `.env` 中 `PORT`，再执行 `docker compose up -d`。
 
 ```bash
@@ -118,9 +118,94 @@ docker compose down         # 停止（不删除 ./store）
 curl http://127.0.0.1:8000/health
 ```
 
-### 2. 写入单条记忆 — `POST /v1/upsert`
+### 2. Add（评测平台）— `POST /v1/add`
 
-适用于自定义文本，或已切好的单段 session。
+平台为每个记忆分块发送一次请求。服务会在响应前**同步**存储全部消息并完成 embedding；检索隔离以 `user_id` 为准，`session_id` 仅用于分组元数据。
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/add \
+  -H "Content-Type: application/json" \
+  -d '{
+    "request_id": "eval:<run_id>:locomo_refined:conv-0:chunk-0",
+    "messages": [{
+      "role": "user",
+      "timestamp": 1704067200000,
+      "content": "raw memory text"
+    }],
+    "user_id": "eval:<run_id>:locomo:conv-0",
+    "session_id": "eval:<run_id>:sample:0"
+  }'
+```
+
+成功响应（HTTP 200，记忆已可被 Search 检索）：
+
+```json
+{
+  "success": true,
+  "request_id": "eval:<run_id>:locomo_refined:conv-0:chunk-0",
+  "user_id": "eval:<run_id>:locomo:conv-0",
+  "session_id": "eval:<run_id>:sample:0"
+}
+```
+
+| 字段 | 要求 | 说明 |
+|------|------|------|
+| `request_id` | 必填 | 本次写入唯一标识；响应原样返回；同时作为记忆 id |
+| `messages` | 必填 | 有序消息列表；全部写入后再返回 |
+| `role` | 必填 | `user` 或 `assistant` |
+| `content` | 必填 | 原始消息文本 |
+| `timestamp` | 可选 | Unix 毫秒 |
+| `user_id` | 必填 | 检索作用域（内部 bucket） |
+| `session_id` | 必填 | 源会话标识（写入 metadata） |
+
+### 3. Search（评测平台）— `POST /v1/search`
+
+所有 Add 完成后，平台按问题检索。在同一 `user_id` 内做 BM25 + dense 混合检索，按相关性降序返回。
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "Which answer best matches the memory?",
+    "options": ["A. First answer", "B. Second answer"],
+    "user_id": "eval:<run_id>:locomo:conv-0",
+    "top_k": 100
+  }'
+```
+
+响应：
+
+```json
+{
+  "data": [
+    {
+      "id": "mem_123",
+      "content": "remembered fact text",
+      "score": 0.87,
+      "created_at": "2026-07-01T12:00:00Z"
+    }
+  ]
+}
+```
+
+| 字段 | 要求 | 说明 |
+|------|------|------|
+| `query` | 必填 | 原始基准问题 |
+| `options` | 可选 | 选择题候选项；无选项时省略；会并入检索 query |
+| `user_id` | 必填 | 必须与 Add 时一致 |
+| `top_k` | 必填 | 最大返回条数 |
+
+无相关记忆时返回 `{ "data": [] }`。
+
+### 4. 列出记忆桶 — `GET /v1/buckets`
+
+```bash
+curl http://127.0.0.1:8000/v1/buckets
+```
+
+### 5. 本地辅助：单条写入 — `POST /v1/upsert`
+
+非评测平台路径，仅本地调试用。
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/upsert \
@@ -135,60 +220,22 @@ curl -X POST http://127.0.0.1:8000/v1/upsert \
   }'
 ```
 
-### 3. 批量导入数据集（推荐）— `POST /v1/add/upload`
+### 6. 本地辅助：上传导入 — `POST /v1/add/upload`
 
-将 LoCoMo / LongMemEval 等 JSON 或 JSONL **从本机上传到服务**，自动按 session 切分、写入 `./store` 并做 embedding。  
-数据集放在本机任意位置均可；若已按上文放到 `data/`，路径可写成相对路径。
+将 LoCoMo / LongMemEval 等 JSON/JSONL 上传并按 session 切分导入（非评测平台协议）。
 
 ```bash
-# 数据集在部署目录 data/ 下时
 curl -X POST "http://127.0.0.1:8000/v1/add/upload?embed=true" \
   -F "file=@./data/locomo_refined.json"
-
-curl -X POST "http://127.0.0.1:8000/v1/add/upload?embed=true" \
-  -F "file=@./data/longmemeval_refined.json"
-
-# 或使用本机绝对路径
-# -F "file=@/home/user/datasets/locomo_refined.json"
 ```
 
-可选查询参数：`embed=true|false`、`skip_if_exists=true|false`、`bucket_id=...`（多样本时一般不设，由数据内 `sample_id` 自动分桶）。
+### 7. 本地辅助：挂载导入 — `POST /v1/add/dataset`
 
-### 4. 混合检索 — `POST /v1/search`
-
-在同一 `bucket_id` 内做 BM25 + dense 融合检索，返回 top-k 原文。
-
-```bash
-curl -X POST http://127.0.0.1:8000/v1/search \
-  -H "Content-Type: application/json" \
-  -d '{
-    "bucket_id": "conv-26",
-    "query": "When did Caroline go to the LGBTQ support group?",
-    "top_k": 5,
-    "alpha": 0.5
-  }'
-```
-
-`hits` 按融合分排序，含 `text` 与分数。`bucket_id` 可用 `/v1/buckets` 查看。
-
-### 5. 列出记忆桶 — `GET /v1/buckets`
-
-```bash
-curl http://127.0.0.1:8000/v1/buckets
-```
-
-### 6. 从已挂载目录导入（可选）— `POST /v1/add/dataset`
-
-与上传接口解析逻辑相同，但不经 HTTP 传文件，而是读取容器内已挂载的文件。
-
-前置条件：测试集已放在部署目录 **`data/`**（见上文「目录与数据集放置」）。
-
-路径对应关系示例：
+读取容器内已挂载的 `data/` 文件。
 
 | 主机路径 | 接口中的 `data_path` |
 |----------|----------------------|
 | `<部署目录>/data/locomo_refined.json` | `/app/data/locomo_refined.json` |
-| `<部署目录>/data/longmemeval_refined.json` | `/app/data/longmemeval_refined.json` |
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/add/dataset \
@@ -199,12 +246,9 @@ curl -X POST http://127.0.0.1:8000/v1/add/dataset \
   }'
 ```
 
-一般情况优先用第 3 节 `/v1/add/upload`。
-
 ## 数据持久化
 
 记忆保存在主机 `./store`：
 
 - `docker compose down` / 重启后数据仍在
 - 删除 `./store` 后才会清空
-

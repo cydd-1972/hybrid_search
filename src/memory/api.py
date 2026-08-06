@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import concurrent.futures
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from tqdm import tqdm
 
@@ -12,6 +13,37 @@ from .embedding import EmbeddingClient
 from .hybrid import SearchHit, hybrid_search
 from .sessions import ConversationSample, load_samples_from_path, memory_id_for
 from .store import MemoryRecord, MemoryStore
+
+
+def _ms_to_iso(ms: int | float) -> str:
+    return datetime.fromtimestamp(float(ms) / 1000.0, tz=timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def format_platform_messages(messages: Sequence[dict[str, Any]]) -> tuple[str, str]:
+    """Build searchable text and created_at from a platform message chunk."""
+    lines: list[str] = []
+    timestamps: list[int | float] = []
+    for msg in messages:
+        role = str(msg.get("role") or "user")
+        content = str(msg.get("content") or "")
+        ts = msg.get("timestamp")
+        if ts is not None:
+            try:
+                timestamps.append(float(ts))
+                lines.append(f"[{_ms_to_iso(ts)}] {role}: {content}")
+            except (TypeError, ValueError):
+                lines.append(f"{role}: {content}")
+        else:
+            lines.append(f"{role}: {content}")
+    text = "\n".join(lines).strip()
+    created_at = _ms_to_iso(max(timestamps)) if timestamps else _now_iso()
+    return text, created_at
 
 
 @dataclass
@@ -164,6 +196,84 @@ class MemorySystem:
             top_k=top_k,
             alpha=a,
         )
+
+    # ---------- platform eval Add / Search ----------
+
+    def add_platform_chunk(
+        self,
+        *,
+        request_id: str,
+        messages: Sequence[dict[str, Any]],
+        user_id: str,
+        session_id: str,
+    ) -> dict[str, Any]:
+        """Store one platform memory chunk under user_id; sync-embed before return."""
+        if not messages:
+            raise ValueError("messages must be non-empty")
+
+        text, created_at = format_platform_messages(messages)
+        if not text:
+            raise ValueError("messages content is empty")
+
+        meta = {
+            "bucket_id": user_id,
+            "user_id": user_id,
+            "session_id": session_id,
+            "request_id": request_id,
+            "messages": [dict(m) for m in messages],
+            "created_at": created_at,
+        }
+        # Idempotent: same request_id already stored → ensure embedding then succeed.
+        self.upsert(
+            id=request_id,
+            text=text,
+            metadata=meta,
+            bucket_id=user_id,
+            embed=True,
+            skip_if_exists=True,
+            async_embed=False,
+        )
+        return {
+            "success": True,
+            "request_id": request_id,
+            "user_id": user_id,
+            "session_id": session_id,
+        }
+
+    def platform_search(
+        self,
+        *,
+        user_id: str,
+        query: str,
+        top_k: int,
+        options: Sequence[str] | None = None,
+        alpha: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """Hybrid search scoped by user_id; return platform data[] items."""
+        search_query = query
+        if options:
+            search_query = query + "\n" + "\n".join(str(o) for o in options)
+        hits = self.search(
+            bucket_id=user_id,
+            query=search_query,
+            top_k=top_k,
+            alpha=alpha,
+        )
+        return self.to_platform_hits(hits)
+
+    def to_platform_hits(self, hits: list[SearchHit]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for h in hits:
+            created = (h.metadata or {}).get("created_at") or _now_iso()
+            out.append(
+                {
+                    "id": h.id,
+                    "content": h.text,
+                    "score": float(h.score),
+                    "created_at": created,
+                }
+            )
+        return out
 
     # ---------- dataset ingest ----------
 
