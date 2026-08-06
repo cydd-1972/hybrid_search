@@ -12,15 +12,46 @@
 
 ## 配置 `.env`
 
-1. 复制模板：`cp .env.example .env`
-2. 编辑 `.env`，至少填写：
-   - `OPENAI_EMBEDDING_API_KEY`：Embedding 服务密钥
-   - 如有需要可改 `OPENAI_EMBEDDING_API_BASE` / `OPENAI_EMBEDDING_MODEL`
-   - `PORT`：对外端口，默认 `8000`
-   - `HYBRID_ALPHA`：BM25 与向量融合权重，默认 `0.5`
-3. `docker compose` 启动时会读取同目录下的 `.env`
+`docker compose` 启动时会自动读取**同目录**下的 `.env`。仓库只提供模板 `.env.example`（不含真实密钥），部署时请自行生成 `.env`：
 
-**说明：** add/search 只依赖 Embedding 相关变量与端口配置，**不需要 PostgreSQL**。模板中未包含数据库项。
+```bash
+cp .env.example .env
+# 再用编辑器填写下表中的必填项
+```
+
+### 必填项（add / search 依赖）
+
+| 变量 | 含义 | 示例 / 说明 |
+|------|------|-------------|
+| `OPENAI_EMBEDDING_API_KEY` | Embedding 服务 API Key | 必填；填你的真实密钥，勿提交到 Git |
+| `OPENAI_EMBEDDING_API_BASE` | Embedding API 根地址 | 默认 `https://api.siliconflow.cn/v1`；换成自有兼容 OpenAI 的 endpoint 亦可 |
+| `OPENAI_EMBEDDING_MODEL` | Embedding 模型名 | 默认 `BAAI/bge-m3`；须与 Key 对应服务商支持的模型一致 |
+| `OPENAI_EMBEDDING_DIMENSIONS` | 向量维度 | 默认 `1024`；须与所选模型输出维度一致 |
+
+### 常用可选项
+
+| 变量 | 含义 | 默认值 | 说明 |
+|------|------|--------|------|
+| `PORT` | 主机映射端口 | `8000` | 访问地址为 `http://<主机>:<PORT>` |
+| `HYBRID_ALPHA` | BM25 / 向量融合权重 | `0.5` | `score = α * bm25_norm + (1-α) * dense_norm`；`α` 越大越偏关键词 |
+| `MEMORY_STORE_DIR` | 记忆落盘目录 | `store` | Compose 启动时会覆盖为容器内 `/app/store`，一般无需改 |
+
+### 可选（当前 add / search 不依赖）
+
+以下仅在后续接「生成答案 / Chat」时需要，模板中默认注释掉：
+
+| 变量 | 含义 |
+|------|------|
+| `OPENAI_API_BASE` | Chat LLM API 根地址 |
+| `OPENAI_API_KEY` | Chat LLM API Key |
+| `OPENAI_MODEL` | Chat 模型名 |
+
+### 注意
+
+- **不需要** PostgreSQL / Redis 等外部数据库；`.env` 模板中也无数据库相关项。
+- 主机须能访问 `OPENAI_EMBEDDING_API_BASE`（网络 / 代理 / 防火墙放行）。
+- **不要**把填好密钥的 `.env` 提交到 Git；已通过 `.gitignore` 忽略。
+- 更换 Embedding 模型或维度后，建议清空 `./store` 再重新导入，避免旧向量维度不一致。
 
 ## 目录与数据集放置
 
