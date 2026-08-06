@@ -1,0 +1,11 @@
+.env
+store/
+store_smoke/
+__pycache__/
+*.pyc
+.Python
+.venv/
+venv/
+*.tar
+*.zip
+.DS_Store

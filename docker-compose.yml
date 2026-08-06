@@ -1,0 +1,17 @@
+services:
+  hybrid-memory:
+    build: .
+    image: hybrid-memory:1.0.0
+    container_name: hybrid-memory
+    ports:
+      - "${PORT:-8000}:8000"
+    env_file:
+      - .env
+    environment:
+      MEMORY_STORE_DIR: /app/store
+    volumes:
+      # Persist memories across restarts
+      - ./store:/app/store
+      # Mount local datasets if you want /v1/add/dataset with a container path
+      - ./data:/app/data:ro
+    restart: unless-stopped
