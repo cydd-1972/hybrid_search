@@ -1,0 +1,10 @@
+services:
+  timem-adapter:
+    build: .
+    image: timem-adapter:1.0.0
+    container_name: timem-adapter
+    ports:
+      - "${PORT:-8001}:8000"
+    env_file:
+      - .env
+    restart: unless-stopped
