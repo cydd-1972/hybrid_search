@@ -1,6 +1,7 @@
 .env
 store/
 store_smoke/
+logs/
 __pycache__/
 *.pyc
 .Python

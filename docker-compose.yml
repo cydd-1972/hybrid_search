@@ -14,4 +14,13 @@ services:
       - ./store:/app/store
       # Mount local datasets if you want /v1/add/dataset with a container path
       - ./data:/app/data:ro
+    # Do not probe /health automatically (avoids log noise).
+    healthcheck:
+      disable: true
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+        tag: "{{.Name}}"
     restart: unless-stopped
