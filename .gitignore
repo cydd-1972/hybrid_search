@@ -9,8 +9,8 @@ __pycache__/
 venv/
 *.tar
 !hybrid-memory-1.0.0.tar
-!timem-adapter-1.0.0.tar
 *.zip
 .DS_Store
-timem_adapter/.env
-timem_adapter/bin/
+# Keep TiMem locally, never publish
+timem_adapter/
+timem-adapter-*.tar

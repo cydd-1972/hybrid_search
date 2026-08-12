@@ -2,12 +2,6 @@
 
 本地混合检索记忆服务：按 `user_id` 隔离存储，写入时同步 embedding，检索时在同一用户桶内做 **BM25 + Dense** 融合排序。
 
-$$
-\text{score} = \alpha \cdot \text{bm25\_norm} + (1-\alpha) \cdot \text{dense\_norm}
-$$
-
-默认 \(\alpha = 0.5\)（环境变量 `HYBRID_ALPHA`）。
-
 对接评测平台协议：`POST /v1/add`、`POST /v1/search`。更细的字段说明见 [DEPLOY.md](DEPLOY.md)。
 
 ## 功能特点
@@ -82,10 +76,8 @@ docker update --memory=1024m --memory-swap=1536m hybrid-memory
 ```bash
 docker compose logs -f --tail=200
 docker compose restart
-docker compose down          # 不删除 ./store
+docker compose down          
 ```
-
-可选：用 `scripts/follow_container_logs.ps1` 把容器日志按**北京时间**落到 `logs/`（该目录已 gitignore）。
 
 ## 接口速查
 
@@ -124,9 +116,3 @@ curl -X POST http://127.0.0.1:8000/v1/search \
   }'
 ```
 
-## 数据与注意
-
-- 记忆目录：`./store`（重启保留；删除才清空）
-- 不要提交 `.env`、真实密钥或 `store/`
-- 换 embedding 模型/维度后，建议清空 `store` 再写入
-- 完整协议与辅助接口见 [DEPLOY.md](DEPLOY.md)
